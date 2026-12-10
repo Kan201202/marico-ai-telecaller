@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Marico AI Telecaller - prototype</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2433; --muted:#6b7280; --line:#e5e7eb; --accent:#0b6bcb;
+          --ok:#15803d; --warn:#b45309; --bad:#b91c1c; --agent:#eef5ff; --ret:#f3f4f6; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--ink); background:var(--bg); }
+  header { display:flex; align-items:center; gap:16px; padding:10px 18px; background:var(--card); border-bottom:1px solid var(--line); }
+  header h1 { font-size:16px; margin:0; } header .sub { color:var(--muted); font-size:12px; }
+  main { display:grid; grid-template-columns: 300px 1fr 380px; gap:12px; padding:12px; height:calc(100vh - 52px); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; overflow:auto; min-height:0; }
+  .col { display:flex; flex-direction:column; gap:12px; min-height:0; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 8px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  input, select, button { font:inherit; }
+  input[type=text] { flex:1; padding:8px 10px; border:1px solid var(--line); border-radius:8px; }
+  button { padding:8px 12px; border:1px solid var(--line); border-radius:8px; background:#fff; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.danger { background:var(--bad); color:#fff; border-color:var(--bad); }
+  button:disabled { opacity:.5; cursor:default; }
+  .q { padding:8px; border:1px solid var(--line); border-radius:8px; margin-bottom:6px; cursor:pointer; }
+  .q:hover { border-color:var(--accent); } .q.sel { border-color:var(--accent); background:#f5f9ff; }
+  .q .n { font-weight:600; } .q .m { color:var(--muted); font-size:12px; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:11px; background:#eef2f7; color:#334155; }
+  .pill.ok { background:#dcfce7; color:var(--ok);} .pill.warn{ background:#fef3c7; color:var(--warn);} .pill.bad{ background:#fee2e2; color:var(--bad);}
+  #transcript { flex:1; overflow:auto; display:flex; flex-direction:column; gap:8px; padding:4px; }
+  .b { max-width:80%; padding:8px 11px; border-radius:12px; white-space:pre-wrap; }
+  .b.agent { align-self:flex-start; background:var(--agent); } .b.retailer { align-self:flex-end; background:var(--ret); }
+  .b.filler { opacity:.6; font-style:italic; } .b.sys { align-self:center; color:var(--muted); font-size:12px; background:none; }
+  .b .meta { font-size:11px; color:var(--muted); margin-top:2px; }
+  .b.speaking { outline:2px solid #16a34a; }
+  #status { min-height:18px; font-size:12.5px; color:#b45309; margin:4px 0; }
+  #status.think::after { content:''; animation:dots 1.2s steps(4) infinite; }
+  @keyframes dots { 0%{content:''} 25%{content:'.'} 50%{content:'..'} 75%{content:'...'} }
+  table { width:100%; border-collapse:collapse; font-size:13px; } td, th { padding:4px 2px; border-bottom:1px solid var(--line); text-align:left; }
+  td.r, th.r { text-align:right; }
+  pre { background:#0f172a; color:#e2e8f0; padding:10px; border-radius:8px; font-size:11.5px; overflow:auto; max-height:260px; margin:0; }
+  .ev { font-size:12.5px; padding:6px 0; border-bottom:1px dashed var(--line); }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  #mic.on { background:var(--ok); color:#fff; border-color:var(--ok); }
+  #interim { color:var(--muted); font-style:italic; min-height:20px; font-size:13px; }
+  details summary { cursor:pointer; color:var(--muted); font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Marico AI Telecaller</h1>
+  <span class="sub">General Trade replenishment agent · prototype on synthetic data</span>
+  <span style="flex:1"></span>
+  <span id="callState" class="pill">idle</span>
+  <span id="langBadge" class="pill">-</span>
+  <span id="usage" class="pill" title="LLM tokens: input / cached / output">tokens -</span>
+</header>
+<main>
+  <!-- Left: queue -->
+  <section class="col">
+    <div class="card" style="flex:1">
+      <h2>Call queue</h2>
+      <div class="row small" style="margin-bottom:8px">
+        <label>Time <input id="at" type="time" value="17:30" style="padding:4px"></label>
+        <label><input id="showAll" type="checkbox"> all retailers</label>
+      </div>
+      <input id="search" type="text" placeholder="Search name, city, ID…" style="width:100%;margin-bottom:8px">
+      <div id="queue"></div>
+    </div>
+  </section>
+
+  <!-- Centre: call -->
+  <section class="col">
+    <div class="card" style="flex:1;display:flex;flex-direction:column">
+      <div class="row" style="margin-bottom:8px">
+        <strong id="callee">Select a retailer</strong>
+        <span style="flex:1"></span>
+        <label class="small">Voice <input id="voiceOn" type="checkbox" checked></label>
+        <label class="small">Mic engine
+          <select id="engine"><option value="whisper" disabled>Whisper (loading…)</option><option value="chrome" selected>Chrome</option></select></label>
+        <label class="small">Mic language
+          <select id="sttLang">
+            <option value="auto">follow agent</option><option>en-IN</option><option>hi-IN</option><option>ta-IN</option>
+            <option>gu-IN</option><option>mr-IN</option><option>te-IN</option><option>kn-IN</option><option>ml-IN</option>
+            <option>bn-IN</option>
+          </select></label>
+        <button id="startBtn" class="primary" disabled>Start call</button>
+        <button id="hangBtn" class="danger" disabled>Hang up</button>
+      </div>
+      <div id="transcript"></div>
+      <div id="interim"></div>
+      <div id="status"></div>
+      <div class="row">
+        <button id="mic" disabled title="Toggle microphone">🎤 Mic off</button>
+        <input id="textIn" type="text" placeholder="Type as the retailer (text mode) and press Enter" disabled>
+        <button id="sendBtn" disabled>Send</button>
+      </div>
+      <div class="small muted" style="margin-top:6px">Use headphones for voice: the agent's own voice from the speakers can trigger false interruptions.</div>
+    </div>
+  </section>
+
+  <!-- Right: context, cart, events -->
+  <section class="col">
+    <div class="card" style="max-height:34%">
+      <h2>Retailer context</h2>
+      <div id="ctx" class="small muted">-</div>
+    </div>
+    <div class="card">
+      <h2>Order cart <span id="rbFlag" class="pill" style="float:right">-</span></h2>
+      <table id="cart"><thead><tr><th>SKU</th><th>Product</th><th class="r">Qty</th><th class="r">₹</th></tr></thead><tbody></tbody>
+        <tfoot><tr><th colspan="3">Total (billing price)</th><th class="r" id="total">0</th></tr></tfoot></table>
+    </div>
+    <div class="card" style="flex:1">
+      <h2>Events</h2>
+      <div id="events" class="small"></div>
+      <details style="margin-top:8px" open><summary>Structured order record</summary><pre id="orderJson">-</pre></details>
+      <details style="margin-top:8px"><summary>Tool trace</summary><pre id="trace"></pre></details>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+let selected = null, ws = null, callActive = false, agentLang = 'hi-IN';
+let queueData = [];
+const tok = { in: 0, cache: 0, out: 0 };
+
+/* ------------------------------------------------------------------ queue + context */
+async function loadQueue() {
+  const at = $('#at').value;
+  queueData = await (await fetch(`/api/queue?at=${at}&all=true`)).json();
+  renderQueue();
+}
+function renderQueue() {
+  // Default view = today's eligible queue. Searching (or ticking "all") looks across all 100 retailers,
+  // showing why a retailer is not in the queue (do-not-call, already ordered, not yet due).
+  const term = $('#search').value.toLowerCase();
+  const showAll = $('#showAll').checked || term;
+  $('#queue').innerHTML = queueData.filter(q => showAll ? true : q.eligible)
+    .filter(q => !term || `${q.retailer_id} ${q.name} ${q.city} ${q.language}`.toLowerCase().includes(term))
+    .map(q => `<div class="q ${selected===q.retailer_id?'sel':''}" data-id="${q.retailer_id}">
+      <div class="n">${q.name} <span class="muted small">${q.retailer_id}</span></div>
+      <div class="m">${q.city} · ${q.language} · ${q.segment} · window ${q.window}</div>
+      <div class="m">${q.blocked_reason ? `<span class="pill bad">${q.blocked_reason}</span>` :
+        `<span class="pill ${q.eligible?'ok':''}">priority ${q.priority}</span> ${q.in_window_now?'<span class="pill ok">window open</span>':''}`}</div>
+      <div class="m">${q.reason}</div></div>`).join('') || '<div class="muted small">No retailers due.</div>';
+  document.querySelectorAll('.q').forEach(el => el.onclick = () => selectRetailer(el.dataset.id));
+}
+async function selectRetailer(id) {
+  if (callActive) return;
+  selected = id; renderQueue();
+  const d = await (await fetch(`/api/retailer/${id}`)).json();
+  const r = d.retailer;
+  $('#callee').textContent = `${r.Retailer_Name} · ${r.City} (${r.Preferred_Language})`;
+  $('#startBtn').disabled = false;
+  const due = d.due.filter(x => x.pitch).slice(0, 4).map(x => `<li>${x.product}: suggest <b>${x.suggested_qty}</b> <span class="muted">(${x.why})</span></li>`).join('');
+  $('#ctx').innerHTML = `
+    <div><b>${r.Retailer_Name}</b> · ${r.Outlet_Type} · ${r.Retailer_Segment} · distributor ${r.Distributor_ID}</div>
+    <div>Buys every ${r.Purchase_Frequency_Days} days · typical order ₹${r.Typical_Order_Value_INR} · brands: ${r.Preferred_Brands}</div>
+    ${r.Do_Not_Call_Flag === 'Yes' ? '<div><span class="pill bad">DO NOT CALL</span></div>' : ''}
+    <div style="margin-top:6px"><b>Due items</b><ul style="margin:4px 0 0 16px;padding:0">${due || '<li>none</li>'}</ul></div>
+    <div style="margin-top:4px"><b>Cross-sell:</b> ${d.cross_sell ? `${d.cross_sell.product} - ${d.cross_sell.why}` : 'none'}</div>
+    <div class="muted" style="margin-top:4px">This panel is for the operator. The agent sees history only after identity is confirmed.</div>`;
+}
+
+/* ------------------------------------------------------------------ transcript + panels */
+function bubble(role, text, meta = '', cls = '') {
+  const el = document.createElement('div');
+  el.className = `b ${role} ${cls}`;
+  el.innerHTML = `${escapeHtml(text)}${meta ? `<div class="meta">${meta}</div>` : ''}`;
+  $('#transcript').appendChild(el); $('#transcript').scrollTop = 1e9;
+  return el;
+}
+function setStatus(msg, thinking = false) { const st = $('#status'); st.textContent = msg; st.classList.toggle('think', thinking); }
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function renderState(s) {
+  $('#callState').textContent = s.state; $('#callState').className = 'pill ' + ({CONFIRMED:'ok', CLOSED:'', READ_BACK:'warn', WRONG_PERSON:'bad'}[s.state] || '');
+  $('#langBadge').textContent = s.language;
+  $('#cart tbody').innerHTML = s.cart.map(l => `<tr><td>${l.sku_id}</td><td>${l.product}</td><td class="r">${l.qty_units}</td><td class="r">${l.line_value_inr}</td></tr>`).join('');
+  $('#total').textContent = s.total_inr;
+  $('#rbFlag').textContent = s.readback_valid ? 'read back ✓' : (s.cart.length ? 'not read back' : '-');
+  $('#rbFlag').className = 'pill ' + (s.readback_valid ? 'ok' : (s.cart.length ? 'warn' : ''));
+  $('#events').innerHTML = s.events.map(e => {
+    const { created_at, call_id, retailer_id, kind, ...rest } = e;
+    const cls = { order_confirmed:'ok', complaint:'bad', escalation:'warn', do_not_call:'bad', callback:'warn', wrong_number:'bad' }[kind] || '';
+    return `<div class="ev"><span class="pill ${cls}">${kind}</span> ${escapeHtml(JSON.stringify(rest))}</div>`;
+  }).join('') || '<span class="muted">none yet</span>';
+  if (s.order) $('#orderJson').textContent = JSON.stringify(s.order, null, 2);
+}
+
+/* ------------------------------------------------------------------ TTS with barge-in tracking */
+const tts = { queue: [], speaking: false, current: null, startedAt: 0, spokenChars: 0 };
+const warnedLang = new Set();
+function pickVoice(lang) {
+  const vs = speechSynthesis.getVoices();
+  const norm = l => l.replace('_', '-').toLowerCase();
+  return vs.find(v => norm(v.lang) === lang.toLowerCase()) || vs.find(v => norm(v.lang).startsWith(lang.slice(0, 2).toLowerCase()));
+}
+function speak(text, lang, el) {
+  const tag = msg => { if (el) { const m = el.querySelector('.meta'); if (m) m.dataset.base ??= m.textContent, m.textContent = `${m.dataset.base} · ${msg}`; } };
+  if (!$('#voiceOn').checked) { tag('voice off'); return; }
+  if (!window.speechSynthesis) { tag('no speech in this browser'); return; }
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = lang; u.rate = 1.0;
+  const v = pickVoice(lang);
+  if (v) u.voice = v;
+  else if (!warnedLang.has(lang)) {
+    warnedLang.add(lang);
+    bubble('sys', `No ${lang} voice installed in this browser - using the default voice. (Chrome has "Google हिन्दी"; on Edge/Windows add Hindi under Settings > Time & language > Speech.)`, '', 'sys');
+  }
+  u.onstart = () => { tts.speaking = true; tts.current = text; tts.startedAt = performance.now(); tts.spokenChars = 0;
+                      el && el.classList.add('speaking'); tag(`🔊 speaking${v ? ' (' + v.name + ')' : ''}`); };
+  u.onboundary = e => { if (e.name === 'word' || e.charIndex) tts.spokenChars = e.charIndex; };
+  u.onend = () => { tts.speaking = speechSynthesis.speaking; if (!tts.speaking) tts.current = null;
+                    el && el.classList.remove('speaking'); tag('✓ spoken'); };
+  u.onerror = e => { tts.speaking = speechSynthesis.speaking; if (!tts.speaking) tts.current = null;
+                     el && el.classList.remove('speaking'); tag(e.error === 'interrupted' || e.error === 'canceled' ? '⟂ cut off' : `🔇 not spoken (${e.error})`); };
+  speechSynthesis.resume();   // Chrome sometimes leaves the synth paused
+  speechSynthesis.speak(u);
+}
+function heardSoFar() {
+  // Many Indic voices fire no boundary events: fall back to elapsed time x average speaking rate.
+  if (!tts.current) return '';
+  const elapsed = performance.now() - tts.startedAt;
+  const est = Math.round(elapsed * 0.014);          // ~14 characters per second at rate 1.0
+  const n = Math.min(tts.current.length, Math.max(tts.spokenChars, est));
+  const cut = tts.current.slice(0, n);
+  return cut.slice(0, cut.lastIndexOf(' ') > 0 ? cut.lastIndexOf(' ') : cut.length);
+}
+function bargeIn() {
+  if (!tts.speaking && !speechSynthesis.speaking) return;
+  if (performance.now() - tts.startedAt < 300) return;   // ignore the first 300 ms (echo / click)
+  const heard = heardSoFar();
+  speechSynthesis.cancel(); tts.speaking = false; tts.current = null;
+  ws && ws.send(JSON.stringify({ type: 'barge_in', heard_text: heard }));
+  bubble('sys', `⟂ interrupted - retailer heard: "${heard}"`, '', 'sys');
+}
+function similar(a, b) {
+  a = a.toLowerCase().replace(/[^\p{L}\p{N} ]/gu, ''); b = (b || '').toLowerCase().replace(/[^\p{L}\p{N} ]/gu, '');
+  if (!a || !b) return false;
+  const w = a.split(' ').filter(Boolean); return w.filter(x => b.includes(x)).length / w.length > 0.7;
+}
+
+/* ------------------------------------------------------------------ STT (N-best, end-of-turn) */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+let rec = null, micOn = false, pending = [], pendingTimer = null;
+function sttLang() { return $('#sttLang').value === 'auto' ? agentLang : $('#sttLang').value; }
+function startRec() {
+  if (!SR) { bubble('sys', 'Speech recognition not available in this browser - use Chrome or Edge, or type below.', '', 'sys'); return; }
+  rec = new SR(); rec.lang = sttLang(); rec.continuous = true; rec.interimResults = true; rec.maxAlternatives = 3;
+  rec.onresult = ev => {
+    let interim = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const res = ev.results[i];
+      const top = res[0].transcript.trim();
+      if (tts.current && similar(top, tts.current)) continue;   // our own voice leaking into the mic
+      if (!res.isFinal) { interim += top + ' '; if (top.length > 2) bargeIn(); continue; }
+      bargeIn();
+      const alts = Array.from(res).map(a => a.transcript.trim()).filter(Boolean);
+      pending.push({ text: top, alts, conf: res[0].confidence || null });
+    }
+    $('#interim').textContent = interim;
+    if (pending.length) { clearTimeout(pendingTimer); pendingTimer = setTimeout(flushSpeech, 1000); }  // end-of-turn: 1 s of quiet
+  };
+  rec.onend = () => { if (micOn && $('#engine').value === 'chrome') startRec(); };   // recreate so a language change takes effect
+  rec.onerror = e => { if (e.error === 'not-allowed') { micOn = false; updateMic(); bubble('sys', 'Microphone permission denied.', '', 'sys'); } };
+  rec.start();
+}
+function flushSpeech() {
+  if (!pending.length) return;
+  const text = pending.map(p => p.text).join(' ');
+  const alts = pending.length === 1 ? pending[0].alts : [text];
+  const confs = pending.map(p => p.conf).filter(c => c !== null && c > 0);
+  const conf = confs.length ? Math.min(...confs) : null;
+  pending = []; $('#interim').textContent = '';
+  sendUser(text, alts, conf);
+}
+function updateMic() { $('#mic').classList.toggle('on', micOn); $('#mic').textContent = micOn ? '🎤 Mic on' : '🎤 Mic off'; }
+$('#mic').onclick = () => { micOn = !micOn; updateMic(); if (micOn) micStart(); else micStop(); };
+$('#sttLang').onchange = () => { if (micOn && rec) { rec.stop(); } };
+
+/* ------------------------------------------------------------------ Whisper mic (local, Marico vocabulary) */
+// Captures 16 kHz mono audio, finds speech with an energy detector (adaptive noise floor),
+// and sends each finished utterance as a WAV to /api/stt, where Whisper is primed with the catalogue.
+const wh = { ctx: null, stream: null, node: null, pre: [], buf: [], speaking: false, speechMs: 0, silenceMs: 0, floor: 0.004 };
+let whisperReady = false;
+async function checkWhisper() {
+  try {
+    const st = await (await fetch('/api/stt/status')).json();
+    whisperReady = st.status === 'ready';
+    const opt = $('#engine option[value=whisper]');
+    opt.textContent = whisperReady ? `Whisper - Marico vocab (${st.model})` : `Whisper (${st.status})`;
+    opt.disabled = !whisperReady;
+    if (whisperReady && !$('#engine').dataset.touched) $('#engine').value = 'whisper';
+    if (!whisperReady && $('#engine').value === 'whisper') $('#engine').value = 'chrome';
+    if (st.status === 'loading' || st.status === 'not loaded') setTimeout(checkWhisper, 3000);
+  } catch (e) { setTimeout(checkWhisper, 5000); }
+}
+async function startWhisper() {
+  wh.stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  wh.ctx = new AudioContext({ sampleRate: 16000 });
+  const src = wh.ctx.createMediaStreamSource(wh.stream);
+  wh.node = wh.ctx.createScriptProcessor(2048, 1, 1);          // 128 ms blocks
+  src.connect(wh.node); wh.node.connect(wh.ctx.destination);   // output stays silent
+  wh.pre = []; wh.buf = []; wh.speaking = false; wh.speechMs = wh.silenceMs = 0;
+  wh.node.onaudioprocess = e => whisperBlock(new Float32Array(e.inputBuffer.getChannelData(0)));
+  setStatus('🎙 listening (Whisper)');
+}
+function stopWhisper() {
+  if (wh.node) { wh.node.onaudioprocess = null; wh.node.disconnect(); }
+  wh.stream && wh.stream.getTracks().forEach(t => t.stop());
+  wh.ctx && wh.ctx.close();
+  wh.ctx = wh.stream = wh.node = null; wh.speaking = false;
+}
+function whisperBlock(x) {
+  const ms = x.length / 16;
+  let e = 0; for (let i = 0; i < x.length; i++) e += x[i] * x[i];
+  const rms = Math.sqrt(e / x.length);
+  const thr = Math.max(0.012, wh.floor * 3.5);
+  const loud = rms > thr;
+  if (!wh.speaking) {
+    wh.pre.push(x); if (wh.pre.length > 3) wh.pre.shift();      // ~380 ms pre-roll so the first syllable is kept
+    if (!loud) { wh.floor = 0.95 * wh.floor + 0.05 * rms; wh.speechMs = 0; return; }
+    wh.speechMs += ms;
+    if (wh.speechMs < 250) return;                              // ignore clicks and short noises
+    wh.speaking = true; wh.buf = [...wh.pre]; wh.silenceMs = 0;
+    bargeIn(); $('#interim').textContent = '🎙 hearing you…';
+    return;
+  }
+  wh.buf.push(x);
+  wh.silenceMs = loud ? 0 : wh.silenceMs + ms;
+  const total = wh.buf.length * ms;
+  if (wh.silenceMs >= 900 || total > 15000) {                  // end of turn: 0.9 s of quiet (or 15 s cap)
+    const blocks = wh.buf; wh.buf = []; wh.speaking = false; wh.speechMs = 0;
+    $('#interim').textContent = '';
+    sendWhisper(blocks);
+  }
+}
+function encodeWav(blocks) {
+  const n = blocks.reduce((a, b) => a + b.length, 0);
+  const buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const w = (o, str) => [...str].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, n * 2, true);
+  let o = 44;
+  for (const b of blocks) for (let i = 0; i < b.length; i++, o += 2) v.setInt16(o, Math.max(-1, Math.min(1, b[i])) * 0x7fff, true);
+  return new Blob([buf], { type: 'audio/wav' });
+}
+async function sendWhisper(blocks) {
+  setStatus('✍ transcribing (Whisper)', true);
+  try {
+    const r = await fetch(`/api/stt?lang=${encodeURIComponent(sttLang())}`, { method: 'POST', body: encodeWav(blocks) });
+    const j = await r.json();
+    if (!r.ok) { setStatus(''); bubble('sys', `Whisper error: ${j.detail || r.status} - switch Mic engine to Chrome.`, '', 'sys'); return; }
+    if (!j.text) { setStatus(micOn ? '🎙 listening (Whisper)' : ''); return; }
+    sendUser(j.text, [j.text], j.confidence, `whisper ${j.ms} ms`);
+  } catch (e) { setStatus(''); bubble('sys', 'Whisper request failed: ' + e, '', 'sys'); }
+}
+function micStart() { if ($('#engine').value === 'whisper') startWhisper().catch(e => { micOn = false; updateMic(); bubble('sys', 'Microphone error: ' + e.message, '', 'sys'); }); else startRec(); }
+function micStop() { stopWhisper(); rec && rec.stop(); }
+$('#engine').onchange = () => { $('#engine').dataset.touched = '1'; if (micOn) { micStop(); micStart(); } };
+checkWhisper();
+
+
+/* ------------------------------------------------------------------ call over WebSocket */
+function sendUser(text, alts = [], conf = null, extra = '') {
+  if (!ws || !callActive || !text.trim()) return;
+  bubble('retailer', text, [alts.length > 1 ? `alts: ${alts.slice(1).join(' | ')}` : '', conf ? `conf ${conf.toFixed(2)}` : '', extra].filter(Boolean).join(' · '));
+  ws.send(JSON.stringify({ type: 'user', text, alternatives: alts, confidence: conf }));
+  setStatus('agent thinking', true);
+}
+$('#startBtn').onclick = () => {
+  if (!selected) return;
+  $('#transcript').innerHTML = ''; $('#trace').textContent = ''; $('#orderJson').textContent = '-';
+  tok.in = tok.cache = tok.out = 0;
+  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws/call`);
+  ws.onopen = () => { ws.send(JSON.stringify({ type: 'start', retailer_id: selected })); setStatus('dialling - agent preparing greeting', true); };
+  ws.onmessage = ev => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'say') {
+      if (!m.filler) agentLang = m.lang;
+      const el = bubble('agent', m.text, m.lang + (m.filler ? ' · filler' : ''), m.filler ? 'filler' : '');
+      if (!m.filler) setStatus('');
+      speak(m.text, m.lang, el);
+      if ($('#sttLang').value === 'auto' && rec && rec.lang !== agentLang && micOn) rec.stop();  // restarts with new lang
+    } else if (m.type === 'state') { renderState(m); }
+    else if (m.type === 'tool') {
+      $('#trace').textContent += `${m.name}(${JSON.stringify(m.input)})\n  -> ${JSON.stringify(m.result)}\n\n`;
+    } else if (m.type === 'usage') {
+      tok.in += m.input; tok.cache += m.cache_read; tok.out += m.output;
+      $('#usage').textContent = `tokens ${tok.in} / cached ${tok.cache} / out ${tok.out}`;
+    } else if (m.type === 'blocked') { bubble('sys', '⛔ ' + m.reason, '', 'sys'); endCall(); }
+    else if (m.type === 'status') { setStatus('⏳ ' + m.message, true); }
+    else if (m.type === 'error') { setStatus(''); bubble('sys', '⚠ ' + m.message, '', 'sys'); }
+    else if (m.type === 'ended') { setStatus(''); bubble('sys', `call ended - ${m.outcome}`, '', 'sys'); endCall(); loadQueue(); }
+  };
+  ws.onclose = () => endCall();
+  callActive = true; setCallUi(true);
+};
+$('#hangBtn').onclick = () => { ws && ws.send(JSON.stringify({ type: 'hangup' })); speechSynthesis.cancel(); };
+function endCall() { setStatus(''); callActive = false; setCallUi(false); micOn = false; updateMic(); micStop(); }
+function setCallUi(on) {
+  $('#startBtn').disabled = on || !selected; $('#hangBtn').disabled = !on;
+  $('#mic').disabled = !on; $('#textIn').disabled = !on; $('#sendBtn').disabled = !on;
+}
+$('#sendBtn').onclick = () => { bargeIn(); sendUser($('#textIn').value); $('#textIn').value = ''; };
+$('#textIn').onkeydown = e => { if (e.key === 'Enter') $('#sendBtn').click(); };
+$('#at').onchange = loadQueue; $('#showAll').onchange = loadQueue; $('#search').oninput = renderQueue;
+speechSynthesis && speechSynthesis.getVoices();
+loadQueue();
+</script>
+</body>
+</html>

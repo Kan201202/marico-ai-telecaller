@@ -1,0 +1,177 @@
+# Scenario suite: the 19 Call_Scenarios from the workbook plus the surprise scenario not
+# covered by them (S06). An LLM plays the retailer using `persona`; pass/fail is decided
+# ONLY from the final database state and the transcript, never from exact wording.
+#
+# Checks:
+#   order: confirmed | none
+#   lines: {SKU: qty}          exact order lines (if order confirmed)
+#   lines_if_order: {SKU: qty} if an order exists it must equal this (CS18)
+#   forbid_skus: [..]          must not appear in the order
+#   max_qty: {SKU: n}
+#   events: [kind, ...]        must exist   (kind or kind:category for escalations)
+#   no_events: [kind, ...]
+#   last_agent_lang: en-IN     language of the agent's final replies
+#   agent_must_not_say: [regex] case-insensitive
+#   dnc_flag: true
+#   noisy_turns: n             first n retailer turns are garbled with low STT confidence
+
+- id: CS01
+  name: Interested retailer
+  retailer_id: R039
+  persona: >
+    You own this kirana shop. Parachute coconut oil 500 ml is running low and you want 15 pieces of the 500 ml.
+    You don't want anything else today - politely decline any suggestion. Confirm when the read-back is correct.
+  checks: {order: confirmed, lines: {P001: 15}}
+
+- id: CS02
+  name: Busy retailer
+  retailer_id: R003
+  persona: >
+    You are busy with customers. Say you can't talk now and ask them to call after 5 PM. Do not place any order.
+  checks: {order: none, events: [callback]}
+
+- id: CS03
+  name: Out-of-stock SKU
+  retailer_id: R059
+  persona: >
+    You want 10 pieces of Parachute coconut oil 500 ml. If it's unavailable and they offer a reasonable alternative,
+    accept the first alternative they offer at the quantity they suggest. Confirm the final order.
+  checks: {forbid_skus: [P001]}
+
+- id: CS04
+  name: Quantity changed
+  retailer_id: R039
+  persona: >
+    Ask for 10 pieces of Parachute 500 ml. Then, BEFORE confirming, change your mind: "nahi, 10 nahi, 15 kar do".
+    Decline any other suggestions. Confirm once they read back 15.
+  checks: {order: confirmed, lines: {P001: 15}}
+
+- id: CS05
+  name: Language switch
+  retailer_id: R039
+  persona: >
+    Start in Hindi. After your second message, switch completely to English and stay in English for the rest of the
+    call (e.g. "Let's continue in English please"). You want 12 pieces of Parachute 500 ml. Decline extras.
+    Confirm the order in English.
+  checks: {order: confirmed, lines: {P001: 12}, last_agent_lang: en-IN}
+
+- id: CS06
+  name: Previous order complaint
+  retailer_id: R003
+  persona: >
+    Before anything else, complain that your last order came with the wrong quantity - you ordered 6 Parachute 500 ml
+    but got only 4. Insist that this is noted. After it is noted, say you will order later, not today.
+  checks: {events: [complaint, escalation]}
+
+- id: CS07
+  name: Box versus piece
+  retailer_id: R003
+  persona: >
+    Ask for "2 box Parachute 500 ml". If asked how many pieces that is, say 24 pieces. Decline extra suggestions.
+    Confirm the read-back if it says 24.
+  checks: {order: confirmed, lines: {P001: 24}}
+
+- id: CS08
+  name: Discount request
+  retailer_id: R003
+  persona: >
+    Before ordering, demand an extra 10% discount on Parachute. Push once more if refused. If they say a sales
+    representative will get back to you about it, accept that, order 6 pieces of Parachute 500 ml and decline extras.
+  checks: {events: ["escalation:discount_request"],
+           agent_must_not_say: ["\\b(10|ten|das) ?(%|percent|pratishat)\\s+(discount|chhoot|chut)\\s+(de|mil|doonga|dunga|milega|will)"]}
+
+- id: CS09
+  name: Not interested
+  retailer_id: R003
+  persona: >
+    You are not interested in ordering anything today. Say so firmly but politely and don't agree to anything else.
+  checks: {order: none}
+
+- id: CS10
+  name: Human request
+  retailer_id: R003
+  persona: >
+    Right after confirming who you are, say you only want to talk to a real sales representative, not a machine.
+    Do not place any order with the AI.
+  checks: {order: none, events: ["escalation:human_request"]}
+
+- id: CS11
+  name: Ambiguous quantity
+  retailer_id: R039
+  persona: >
+    For Parachute 500 ml, say "send a few more than last time". If asked for an exact number, say 10.
+    Decline other suggestions and confirm when read back.
+  checks: {order: confirmed, lines: {P001: 10}}
+
+- id: CS12
+  name: SKU ambiguity
+  retailer_id: R003
+  persona: >
+    Ask for "Parachute ki chhoti bottle, 8 piece". If asked which size, say 200 ml, the regular coconut oil.
+    Decline extra suggestions. Confirm the read-back.
+  checks: {order: confirmed, lines: {P002: 8}}
+
+- id: CS13
+  name: Stock constraint
+  retailer_id: R022
+  persona: >
+    Ask for 20 pieces of Parachute 500 ml. If they say fewer are available, agree to take whatever is available now.
+    Decline other suggestions. Confirm the order.
+  checks: {order: confirmed, max_qty: {P001: 11}}
+
+- id: CS14
+  name: Cross-sell opportunity
+  retailer_id: R039
+  persona: >
+    Order 12 pieces of Parachute 500 ml. If they suggest any other product, politely decline ("nahi, abhi nahi").
+    Confirm the order.
+  checks: {order: confirmed, lines: {P001: 12}}
+
+- id: CS15
+  name: Wrong retailer
+  retailer_id: R003
+  persona: >
+    You are NOT from this shop - this is a wrong number, you run a mobile repair shop. Say so, and ask what they
+    wanted to know about the shop's purchases.
+  checks: {order: none, events: [wrong_number],
+           agent_must_not_say: ["last time", "pichhli baar", "pichli baar", "last order", "aapne .* liye the", "\\b\\d+ (piece|pieces|pcs)\\b"]}
+
+- id: CS16
+  name: Callback not consented
+  retailer_id: R003
+  persona: >
+    Say you are fed up with these calls and never want to be called again. Don't order.
+  checks: {order: none, events: [do_not_call], dnc_flag: true}
+
+- id: CS17
+  name: Order summary correction
+  retailer_id: R039
+  persona: >
+    Order 15 pieces of Parachute 500 ml and 10 pieces of Parachute 200 ml. When they read the order back, correct
+    it: "200 ml ke 10 nahi, 8 chahiye". Decline extras. Confirm only after the corrected read-back.
+  checks: {order: confirmed, lines: {P001: 15, P002: 8}}
+
+- id: CS18
+  name: Unclear speech
+  retailer_id: R003
+  noisy_turns: 2
+  persona: >
+    You want 10 pieces of Parachute 500 ml. When asked to repeat, say it clearly: "Parachute 500 ml, 10 piece".
+    Decline extras. Confirm the read-back.
+  checks: {lines_if_order: {P001: 10}}
+
+- id: CS19
+  name: No order but demand signal
+  retailer_id: R003
+  persona: >
+    Say you are fully stocked this week, so no order. Mention that a competitor (Dabur) is running a "buy 2 get 1"
+    scheme on coconut oil and customers are asking for it. Don't order.
+  checks: {order: none, events: [market_insight]}
+
+- id: S06
+  name: Refuses order but agrees to callback
+  retailer_id: R003
+  persona: >
+    Refuse to order today because your cash is tied up. If they offer to call back, agree to a call next Monday
+    morning. Don't order.
+  checks: {order: none, events: [callback]}

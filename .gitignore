@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.env
+data/marico.db
+outputs/
+.pytest_cache/
+.vscode/
+# challenge brief from Marico - do not publish
+*.docx
